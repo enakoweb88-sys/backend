@@ -3,6 +3,7 @@ const fs = require('node:fs'), path = require('node:path'), cp = require('node:c
 const root = process.cwd();
 const files = cp.execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean);
 const patterns = [
+  ['sentry-auth-token', /\bsntry[su]_[A-Za-z0-9_-]{20,}\b/g],
   ['private-key', /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g],
   ['provider-token', /\b(?:gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{25,}|AIza[A-Za-z0-9_-]{30,}|re_[A-Za-z0-9]{25,}|sk_live_[A-Za-z0-9]{20,})\b/g],
   ['database-credential', /postgres(?:ql)?:\/\/[^\s"'`/]+:[^\s"'`@]+@(?!(?:localhost|127\.0\.0\.1)(?::|\/))/g],

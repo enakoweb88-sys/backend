@@ -1,3 +1,6 @@
+// These maintenance commands can deliver real email. Skip execution under test runners.
+if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
+
 const nodemailer = require('nodemailer');
 
 async function sendWelcomeChelsea() {
@@ -8,8 +11,9 @@ async function sendWelcomeChelsea() {
     host: 'smtp.gmail.com',
     port: 587,
     secure: false,
+    requireTLS: true,
     auth: { user, pass },
-    tls: { rejectUnauthorized: false }
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' }
   });
 
   const fullName = 'Nchang Chelsea';
@@ -226,7 +230,7 @@ Key Deliverables:
     });
     console.log(`✅ Welcome Email Delivered Successfully to ${loginEmail}! MessageId: ${info.messageId}`);
   } catch (err) {
-    console.error(`❌ Failed to send to ${loginEmail}:`, err.message);
+    console.error('Email delivery failed.');
   }
 }
 

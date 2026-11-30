@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 // Never reads DATABASE_URL/.env and never creates a system user or contacts a remote DB.
-async function localPostgres() {
+async function localPostgres(postgresFlags = []) {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const root = path.resolve(__dirname, '../.test-runtime');
   fs.mkdirSync(root, { recursive: true });
@@ -17,7 +17,7 @@ async function localPostgres() {
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const password = randomBytes(32).toString('hex');
-  const pg = new EmbeddedPostgres({ databaseDir: directory, user: 'enako_fixture', password, port, authMethod: 'scram-sha-256', persistent: true, createPostgresUser: false, autoRehydrateSymlinks: true, initdbFlags: ['--encoding=UTF8', '--locale=C'], postgresFlags: ['-h', '127.0.0.1'], onLog: () => {}, onError: () => {} });
+  const pg = new EmbeddedPostgres({ databaseDir: directory, user: 'enako_fixture', password, port, authMethod: 'scram-sha-256', persistent: true, createPostgresUser: false, autoRehydrateSymlinks: true, initdbFlags: ['--encoding=UTF8', '--locale=C'], postgresFlags: ['-h', '127.0.0.1', ...postgresFlags], onLog: () => {}, onError: () => {} });
   try { await pg.initialise(); await pg.start(); }
   catch (error) { try { await pg.stop(); } catch {} throw new Error('Disposable PostgreSQL could not start: ' + String(error.message).replace(/postgres(?:ql)?:\/\/\S+/g, '[REDACTED_URL]')); }
   return {

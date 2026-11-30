@@ -1,4 +1,6 @@
+import { VaultModule } from './modules/vault/vault.module';
 import { APP_GUARD } from '@nestjs/core';
+import { SentryModule } from '@sentry/nestjs/setup';
 import { GatewayAccessGuard } from './common/gateway-access';
 import { PrismaService } from './modules/prisma/prisma.service';
 import { PostgresThrottlerStorage } from './common/postgres-throttler';
@@ -48,7 +50,8 @@ import { HealthModule } from './modules/health/health.module';
 @Module({
   providers: [{ provide: APP_GUARD, useClass: HttpRateLimitGuard }, { provide: APP_GUARD, useClass: GatewayAccessGuard }],
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    SentryModule.forRoot(),
+    ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: process.env.NODE_ENV === 'test' }),
     PermissionsModule,
     ScheduleModule.forRoot(),
     ThrottlerModule.forRootAsync({ imports: [PrismaModule], inject: [PostgresThrottlerStorage], useFactory: (storage: PostgresThrottlerStorage) => ({ throttlers: [{ ttl: 60000, limit: 120 }], storage }) }),
@@ -95,6 +98,7 @@ import { HealthModule } from './modules/health/health.module';
     MailModule,
     SecurityModule,
     MarketerModule,
+    VaultModule,
   ],
 })
 export class AppModule {}

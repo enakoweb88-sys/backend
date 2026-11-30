@@ -1,21 +1,25 @@
+// These maintenance commands can deliver real email. Skip execution under test runners.
+if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
+
 const nodemailer = require('nodemailer');
 
 async function sendConfirmationTest() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT || '587', 10);
   const user = process.env.SMTP_USER || 'enakosupport@gmail.com';
-  const pass = process.env.SMTP_PASS || process.env.SMTP_PASS;
+  const pass = process.env.SMTP_PASS;
 
   const recipient = 'enakoweb88@gmail.com';
 
-  console.log(`Connecting to ${host}:${port} as ${user}...`);
+  console.log('SMTP operation started.');
 
   const transporter = nodemailer.createTransport({
     host,
     port,
-    secure: false,
+    secure: port === 465,
+    requireTLS: port !== 465,
     auth: { user, pass },
-    tls: { rejectUnauthorized: false }
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' }
   });
 
   const html = `
@@ -87,7 +91,7 @@ async function sendConfirmationTest() {
     console.log(`MessageId: ${info.messageId}`);
     return { success: true, messageId: info.messageId };
   } catch (err) {
-    console.error('❌ Failed to send confirmation email:', err);
+    console.error('Email delivery failed.');
     return { success: false, error: err.message };
   }
 }

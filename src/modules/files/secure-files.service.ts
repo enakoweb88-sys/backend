@@ -31,8 +31,10 @@ export class SecureFilesService {
     return { id: saved.id, url: '/api/v1/files/private/' + saved.id, mimeType: saved.mimeType, fileName: saved.fileName };
   }
   async attach(id: string, parentId: string) { await this.prisma.secureFile.update({ where: { id }, data: { parentId, expiresAt: null } }); }
-  async read(id: string, user: { sub: string; role: string; cashLevel?: string }) {
-    const file = await this.prisma.secureFile.findUnique({ where: { id } });
+  async read(id: string, user: { sub: string; role: string; cashLevel?: string }, binding?: { scope: 'kyc'; parentId: string }) {
+    const file = await this.prisma.secureFile.findUnique({
+      where: { id, ...(binding ?? { NOT: { scope: 'kyc' } }) },
+    });
     if (!file || !readableDocumentScanStatus(file.scanStatus, this.config) || (file.expiresAt && file.expiresAt <= new Date())) throw new NotFoundException('Document unavailable');
     let allowed = false;
     if (!user.cashLevel && file.scope !== 'cash') allowed = file.scope === 'kyc' ? ['CEO', 'MANAGER'].includes(user.role) : file.scope === 'donation' ? ['CEO', 'MANAGER', 'OUTREACH_MANAGER'].includes(user.role) : file.ownerId === user.sub || ['CEO', 'MANAGER'].includes(user.role);

@@ -121,9 +121,23 @@ async function main() {
       try {
         const result = await fetch(base + '/api/v1/kyc/submissions', { method: 'POST', body: form() }); assert.equal(result.status, 201); const submission = await result.json();
         const file = await prisma.secureFile.findFirst({ where: { parentId: submission.id, scope: 'kyc' } }); assert.ok(file); assert.deepEqual(Buffer.from(file.data), bytes); assert.equal(file.mimeType, 'application/pdf');
-        const route = '/files/private/' + file.id;
-        assert.equal((await call(route)).status, 401); assert.equal((await call(route, 'GET', undefined, tokens.engineer)).status, 404);
-        const document = await fetch(base + '/api/v1' + route, { headers: { Authorization: 'Bearer ' + tokens.manager } }); assert.equal(document.status, 200); assert.equal(document.headers.get('cache-control'), 'private, no-store'); assert.deepEqual(Buffer.from(await document.arrayBuffer()), bytes);
+        const documentRecord = await prisma.kycDocument.findFirst({ where: { submissionId: submission.id } });
+        assert.ok(documentRecord);
+        assert.equal(documentRecord.fileUrl, '/api/v1/files/private/' + file.id);
+        const route = '/kyc/submissions/' + submission.id + '/documents/' + documentRecord.id + '/file';
+        assert.equal((await call(route)).status, 401);
+        assert.equal((await call(route, 'GET', undefined, tokens.engineer)).status, 403);
+        for (const token of [tokens.ceo, tokens.manager]) {
+          const document = await fetch(base + '/api/v1' + route, { headers: { Authorization: 'Bearer ' + token } });
+          assert.equal(document.status, 200);
+          assert.equal(document.headers.get('cache-control'), 'private, no-store');
+          assert.deepEqual(Buffer.from(await document.arrayBuffer()), bytes);
+          assert.equal((await call('/files/private/' + file.id, 'GET', undefined, token)).status, 404);
+        }
+        const invalidRoute = '/kyc/submissions/' + submission.id + '/documents/' + randomBytes(16).toString('hex') + '/file';
+        assert.equal((await call(invalidRoute, 'GET', undefined, tokens.ceo)).status, 404);
+        const malformedRoute = '/kyc/submissions/' + submission.id + '/documents/invalid%2Fid/file';
+        assert.equal((await call(malformedRoute, 'GET', undefined, tokens.manager)).status, 404);
         const cashLogin = await call('/cash-auth/login', 'POST', { identifier: cashUsers.admin.email, password: cashPassword });
         const cashResult = await fetch(base + '/api/v1/cash-kyc/submissions', { method: 'POST', body: form() }); assert.equal(cashResult.status, 201);
         const cashSubmission = await cashResult.json();
@@ -146,7 +160,18 @@ async function main() {
         assert.equal(unscannedOs.status, 201); const unscannedOsSubmission = await unscannedOs.json();
         const unscannedOsFile = await prisma.secureFile.findFirst({ where: { parentId: unscannedOsSubmission.id } });
         assert.equal(unscannedOsFile.scanStatus, 'UNSCANNED');
-        const osDownload = await fetch(base + '/api/v1/files/private/' + unscannedOsFile.id, { headers: { Authorization: 'Bearer ' + tokens.ceo } });
+        const unscannedDocument = await prisma.kycDocument.findFirst({ where: { submissionId: unscannedOsSubmission.id } });
+        assert.ok(unscannedDocument);
+        const secondRoute = '/kyc/submissions/' + unscannedOsSubmission.id + '/documents/' + unscannedDocument.id + '/file';
+        const wrongSubmission = '/kyc/submissions/' + unscannedOsSubmission.id + '/documents/' + documentRecord.id + '/file';
+        assert.equal((await call(wrongSubmission, 'GET', undefined, tokens.manager)).status, 404);
+        await prisma.kycDocument.update({ where: { id: unscannedDocument.id }, data: { fileUrl: documentRecord.fileUrl } });
+        try {
+          assert.equal((await call(secondRoute, 'GET', undefined, tokens.ceo)).status, 404);
+        } finally {
+          await prisma.kycDocument.update({ where: { id: unscannedDocument.id }, data: { fileUrl: unscannedDocument.fileUrl } });
+        }
+        const osDownload = await fetch(base + '/api/v1' + secondRoute, { headers: { Authorization: 'Bearer ' + tokens.ceo } });
         assert.equal(osDownload.status, 200); assert.deepEqual(Buffer.from(await osDownload.arrayBuffer()), bytes);
         assert.equal((await call('/files/private/' + unscannedOsFile.id, 'GET', undefined, tokens.engineer)).status, 404);
         const unscannedCash = await fetch(base + '/api/v1/cash-kyc/submissions', { method: 'POST', body: form() });

@@ -17,4 +17,7 @@ if [ "${FILE_SCANNER_EMBEDDED:-false}" = "true" ]; then
     exec freshclam --config-file=/app/config/freshclam.conf --daemon --foreground=true
   ) &
 fi
+if [ "${VERIFY_RUNTIME_DATABASE:-0}" = "1" ]; then
+  (node scripts/security/runtime-database.cjs || echo 'Database audit did not complete.' >&2) &
+fi
 exec node dist/main.js

@@ -2,13 +2,12 @@ import { PublicApi } from '../../common/gateway-access';
 import { Throttle } from '@nestjs/throttler';
 import { SecureFilesService, uploadLimits } from '../files/secure-files.service';
 import { BadRequestException } from '@nestjs/common';
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards, UseInterceptors, UploadedFiles, HttpException, NotFoundException, ServiceUnavailableException, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards, UseInterceptors, UploadedFiles, NotFoundException, ServiceUnavailableException, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { extname, join } from 'path';
+import { join } from 'path';
 import * as fs from 'fs';
-import * as WebSocket from 'ws';
 import { createClient } from '@supabase/supabase-js';
 import { ConfigService } from '@nestjs/config';
 import { KycReviewDto, QueryDto } from '../../common/dtos';
@@ -17,6 +16,8 @@ import { Roles } from '../../common/roles.decorator';
 import { RolesGuard } from '../../common/roles.guard';
 import { CurrentUser, JwtUser } from '../../common/current-user.decorator';
 import { KycService } from './kyc.service';
+import { legacyKycObjectPath } from './legacy-kyc-storage';
+import { previewMimeType } from '../../common/document-content';
 
 @Controller('kyc')
 export class KycController {
@@ -28,57 +29,47 @@ export class KycController {
   async documentFile(
     @Param('submissionId') submissionId: string,
     @Param('documentId') documentId: string,
+    @CurrentUser() user: JwtUser & { cashLevel?: string },
     @Res() response: Response,
   ) {
+    if (!user?.sub || user.cashLevel || !['CEO', 'MANAGER'].includes(user.role)) {
+      throw new ForbiddenException('KYC document access denied');
+    }
     const document = await this.kyc.findDocument(submissionId, documentId);
     if (!document?.fileUrl) throw new NotFoundException('This document has no stored file. Please request a new upload.');
 
     if (document.fileUrl.startsWith('/api/v1/files/private/')) {
-      const file = await this.privateFiles.read(document.fileUrl.split('/').pop()!, { sub: '', role: 'MANAGER' });
+      const id = /^\/api\/v1\/files\/private\/([a-zA-Z0-9-]+)$/.exec(document.fileUrl)?.[1];
+      if (!id) throw new NotFoundException('Document unavailable');
+      const file = await this.privateFiles.read(id, user, { scope: 'kyc', parentId: submissionId });
       this.privateFiles.respond(response, file); return;
     }
     let bytes: Buffer;
-    let mimeType = 'application/octet-stream';
     if (document.fileUrl.startsWith('/uploads/')) {
       const name = document.fileUrl.slice('/uploads/'.length);
-      if (!/^[\w.-]+$/.test(name)) throw new NotFoundException('Invalid document path.');
+      if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') throw new NotFoundException('Invalid document path.');
       try {
         bytes = await fs.promises.readFile(join(process.cwd(), 'uploads', name));
       } catch {
         throw new NotFoundException('The stored file is missing. Please request a new upload.');
       }
     } else {
-      // Resolve legacy project URLs by object path against the configured storage project.
-      let path: string;
-      try {
-        const url = new URL(document.fileUrl);
-        const prefix = '/storage/v1/object/public/kyc-documents/';
-        if (!url.pathname.startsWith(prefix)) throw new Error('Unsupported storage URL');
-        path = decodeURIComponent(url.pathname.slice(prefix.length));
-        if (!path || path.split('/').some(part => part === '..' || part === '.')) throw new Error('Invalid path');
-      } catch {
-        throw new NotFoundException('This document has an unsupported storage link. Please request a new upload.');
-      }
       const storageUrl = this.config.get<string>('SUPABASE_URL');
       const storageKey = this.config.get<string>('SUPABASE_SERVICE_ROLE_KEY');
       if (!storageUrl || !storageKey) throw new ServiceUnavailableException('Document storage is not configured. Please contact the administrator.');
+      const path = legacyKycObjectPath(document.fileUrl, storageUrl);
       try {
         const storage = createClient(storageUrl, storageKey, { auth: { persistSession: false } });
         const { data, error } = await storage.storage.from('kyc-documents').download(path);
         if (error || !data) throw new Error('Storage download failed');
         bytes = Buffer.from(await data.arrayBuffer());
-        mimeType = data.type || mimeType;
       } catch {
         throw new ServiceUnavailableException('The document could not be retrieved from storage. Please retry or request a new upload if the file is missing.');
       }
     }
-    const contentType = document.mimeType || mimeType;
-    const previewTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'text/plain'];
-    response.setHeader('Content-Type', previewTypes.includes(contentType) ? contentType : 'application/octet-stream');
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
-    response.setHeader('Cache-Control', 'private, no-store');
-    response.send(bytes);
+    const avif = ['ftypavif', 'ftypavis'].includes(bytes.subarray(4, 12).toString('ascii'));
+    const mimeType = avif ? 'image/avif' : previewMimeType(document.fileName, bytes);
+    this.privateFiles.respond(response, { data: bytes, fileName: document.fileName, mimeType });
   }
 
   @Post('submissions')

@@ -1,3 +1,6 @@
+// These maintenance commands can deliver real email. Skip execution under test runners.
+if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
+
 const nodemailer = require('nodemailer');
 
 async function testWelcome() {
@@ -8,8 +11,9 @@ async function testWelcome() {
     host: 'smtp.gmail.com',
     port: 587,
     secure: false,
+    requireTLS: true,
     auth: { user, pass },
-    tls: { rejectUnauthorized: false }
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' }
   });
 
   const to = 'enakoweb88@gmail.com';
@@ -30,7 +34,7 @@ async function testWelcome() {
     });
     console.log('✅ Welcome Email Sent Successfully! MessageId:', info.messageId);
   } catch (err) {
-    console.error('❌ Failed to send welcome email:', err);
+    console.error('Email delivery failed.');
   }
 }
 

@@ -1,3 +1,6 @@
+// These maintenance commands can deliver real email. Skip execution under test runners.
+if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
+
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 const nodemailer = require('nodemailer');
@@ -9,7 +12,7 @@ async function run() {
   const plainPassword = 'OutreachPassword@2026!';
   const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
-  console.log(`1. Setting password for enakooutreach@gmail.com to: ${plainPassword}`);
+  console.log('SMTP operation started.');
   await prisma.user.updateMany({
     where: { email: 'enakooutreach@gmail.com' },
     data: { passwordHash: hashedPassword }
@@ -24,8 +27,9 @@ async function run() {
     host: 'smtp.gmail.com',
     port: 587,
     secure: false,
+    requireTLS: true,
     auth: { user, pass },
-    tls: { rejectUnauthorized: false }
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' }
   });
 
   const fullName = 'Chinji Clinton';
@@ -246,7 +250,7 @@ Key Deliverables:
       });
       console.log(`✅ Mobile-Responsive Welcome Email Sent Successfully to ${recipient}! MessageId: ${info.messageId}`);
     } catch (err) {
-      console.error(`❌ Failed to send to ${recipient}:`, err.message);
+      console.error('Email delivery failed.');
     }
   }
 

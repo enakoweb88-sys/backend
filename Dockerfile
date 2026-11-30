@@ -8,6 +8,8 @@ RUN npx prisma generate
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src
 RUN npx nest build
+COPY scripts/sentry-sourcemaps.cjs ./scripts/sentry-sourcemaps.cjs
+RUN node scripts/sentry-sourcemaps.cjs
 RUN npm prune --omit=dev --ignore-scripts
 
 FROM node:22-alpine
@@ -24,6 +26,7 @@ COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json start.sh ./
 COPY --chown=node:node config/ ./config/
+COPY --chown=node:node scripts/security/runtime-database.cjs ./scripts/security/runtime-database.cjs
 USER node
 EXPOSE 5000
 ENTRYPOINT ["/sbin/tini", "-g", "--"]
