@@ -10,8 +10,8 @@ export class LoginDto {
   password!: string;
 
   @IsOptional()
-  @IsString()
-  role?: string;
+  @IsEnum(RoleName)
+  role?: RoleName;
 }
 
 export class RefreshDto {

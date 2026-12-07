@@ -37,6 +37,9 @@ export class AuthService {
       const user = await tx.user.findUnique({ where: { id: found!.id }, include: userInclude });
       if (!this.accountValid(user) || user!.passwordHash !== found!.passwordHash) throw new UnauthorizedException('Invalid credentials');
       if (gatewayEmail && !matchesOsGatewayIdentity(user!, gatewayEmail)) throw new UnauthorizedException('Gateway and application identities must match');
+      if (dto.role !== undefined && dto.role !== user!.role.name) {
+        throw new UnauthorizedException('Choose the workspace assigned to your account and try again.');
+      }
       const session = await tx.authSession.create({ data: { id: randomUUID(), userId: user!.id, roleAtIssue: user!.role.name, passwordVersion: user!.passwordChangedAt, expiresAt: new Date(Date.now() + settings.refreshSeconds * 1000), device: device?.slice(0, 200), ipAddress: ip?.slice(0, 100) } });
       await tx.user.update({ where: { id: user!.id }, data: { lastLoginAt: new Date() } });
       await tx.userSession.create({ data: { id: session.id, userId: user!.id } });
