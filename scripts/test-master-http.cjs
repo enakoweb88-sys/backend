@@ -189,6 +189,56 @@ async function main() {
         assert.equal(await prisma.kycSubmission.count(), 2); assert.equal(await prisma.cashKycSubmission.count(), 2);
       } finally { delete process.env.FILE_SCANNER_HOST; delete process.env.FILE_SCANNER_PORT; delete process.env.FILE_SCANNER_EMBEDDED; process.env.FILE_SCANNER_MODE = 'required'; await new Promise(resolve => scanner.close(resolve)); }
     });
+    await check('subscription receipts are private even from the employee who uploads them', async () => {
+      const details = { name: 'Fixture subscription', cost: 25, cycle: 'Monthly', startDate: '2026-11-05', nextBilling: '2026-12-05' };
+      const pdf = Buffer.from('%PDF-1.7\nfixture subscription receipt');
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jApUAAAAASUVORK5CYII=', 'base64');
+      const upload = (route, token, bytes, fileName, fields = {}) => {
+        const body = new FormData();
+        for (const [key, value] of Object.entries(fields)) body.set(key, String(value));
+        body.set('receipt', new Blob([bytes]), fileName);
+        return fetch(base + '/api/v1' + route, { method: 'POST', body, headers: { Authorization: 'Bearer ' + token } });
+      };
+      const checkReceipt = async (url, bytes, mimeType) => {
+        for (const token of [tokens.ceo, tokens.manager]) {
+          const result = await fetch(base + url, { headers: { Authorization: 'Bearer ' + token } });
+          assert.equal(result.status, 200);
+          assert.equal(result.headers.get('content-type'), mimeType);
+          assert.equal(result.headers.get('cache-control'), 'private, no-store');
+          assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+        }
+        for (const token of [tokens.engineer, tokens.other, tokens.outreach]) {
+          assert.equal((await call(url.slice('/api/v1'.length), 'GET', undefined, token)).status, 404);
+        }
+        assert.equal((await call(url.slice('/api/v1'.length))).status, 401);
+      };
+
+      process.env.FILE_SCANNER_MODE = 'disabled';
+      try {
+        const invalid = await upload('/subscriptions', tokens.engineer, Buffer.from('invalid'), 'receipt.pdf', details);
+        assert.equal(invalid.status, 400);
+        assert.equal(await prisma.subscription.count({ where: { name: details.name } }), 0);
+        const created = await upload('/subscriptions', tokens.engineer, pdf, 'receipt.pdf', details);
+        assert.equal(created.status, 201);
+        const { id, receiptUrl } = await created.json();
+        assert.equal(receiptUrl, undefined);
+        const employeeList = await call('/subscriptions', 'GET', undefined, tokens.engineer);
+        assert.equal(employeeList.data.find(sub => sub.id === id).receiptUrl, undefined);
+        const managerList = await call('/subscriptions', 'GET', undefined, tokens.manager);
+        await checkReceipt(managerList.data.find(sub => sub.id === id).receiptUrl, pdf, 'application/pdf');
+
+        const existing = await call('/subscriptions', 'POST', details, tokens.engineer);
+        assert.equal(existing.status, 201);
+        const receiptRoute = '/subscriptions/' + existing.data.id + '/receipt';
+        assert.equal((await upload(receiptRoute, tokens.engineer, png, 'receipt.png')).status, 403);
+        const attached = await upload(receiptRoute, tokens.manager, png, 'receipt.png');
+        assert.equal(attached.status, 201);
+        await checkReceipt((await attached.json()).receiptUrl, png, 'image/png');
+        assert.equal((await upload(receiptRoute, tokens.manager, png, 'receipt.png')).status, 409);
+      } finally {
+        process.env.FILE_SCANNER_MODE = 'required';
+      }
+    });
     await check('message and notification reads survive reauthentication and remain private per employee', async () => {
       const privateChat = await call('/private-chat', 'POST', { recipientId: users.engineer.id }, tokens.ceo);
       assert.equal(privateChat.status, 201);

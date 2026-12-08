@@ -36,9 +36,22 @@ export class SecureFilesService {
       where: { id, ...(binding ?? { NOT: { scope: 'kyc' } }) },
     });
     if (!file || !readableDocumentScanStatus(file.scanStatus, this.config) || (file.expiresAt && file.expiresAt <= new Date())) throw new NotFoundException('Document unavailable');
+    const isLeadership = ['CEO', 'MANAGER'].includes(user.role);
     let allowed = false;
-    if (!user.cashLevel && file.scope !== 'cash') allowed = file.scope === 'kyc' ? ['CEO', 'MANAGER'].includes(user.role) : file.scope === 'donation' ? ['CEO', 'MANAGER', 'OUTREACH_MANAGER'].includes(user.role) : file.ownerId === user.sub || ['CEO', 'MANAGER'].includes(user.role);
+    if (!user.cashLevel && file.scope !== 'cash') {
+      if (file.scope === 'kyc' || file.scope === 'subscription') allowed = isLeadership;
+      else if (file.scope === 'donation') allowed = isLeadership || user.role === 'OUTREACH_MANAGER';
+      else allowed = isLeadership || file.ownerId === user.sub;
+    }
     if (!allowed) throw new NotFoundException('Document unavailable');
+    // Older subscription receipts were uploaded through the general document endpoint.
+    if (!isLeadership && file.scope === 'general') {
+      const subscription = await this.prisma.subscription.findFirst({
+        where: { receiptUrl: '/api/v1/files/private/' + file.id },
+        select: { id: true },
+      });
+      if (subscription) throw new NotFoundException('Document unavailable');
+    }
     if (createHash('sha256').update(file.data).digest('hex') !== file.sha256) throw new ServiceUnavailableException('Document integrity check failed');
     return file;
   }

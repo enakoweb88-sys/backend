@@ -674,10 +674,6 @@ export class CreateSubscriptionDto {
 
   @IsString()
   nextBilling!: string;
-
-  @IsString()
-  @IsOptional()
-  receiptUrl?: string;
 }
 
 export class UpdateSubscriptionDto {
@@ -705,10 +701,6 @@ export class UpdateSubscriptionDto {
   @IsString()
   @IsOptional()
   nextBilling?: string;
-
-  @IsString()
-  @IsOptional()
-  receiptUrl?: string;
 }
 
 export class CreateCashCollectionDto {
