@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Post, Body, Patch, Param, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, HttpCode, Post, Body, Patch, Param, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { uploadLimits } from '../files/secure-files.service';
@@ -42,5 +42,12 @@ export class SubscriptionsController {
   @Roles('CEO', 'MANAGER')
   update(@Param('id') id: string, @Body() dto: UpdateSubscriptionDto) {
     return this.subscriptionsService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @Roles('CTO')
+  @HttpCode(204)
+  remove(@Param('id') id: string, @CurrentUser() user: JwtUser) {
+    return this.subscriptionsService.removeOwn(id, user.sub);
   }
 }

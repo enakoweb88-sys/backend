@@ -3,13 +3,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { JwtUser } from '../../common/current-user.decorator';
 import { CreateSubscriptionDto, UpdateSubscriptionDto } from '../../common/dtos';
 import { SecureFilesService } from '../files/secure-files.service';
+import { canReadSubscriptionReceipts } from '../../common/subscription-access';
 
 @Injectable()
 export class SubscriptionsService {
   constructor(private readonly prisma: PrismaService, private readonly files: SecureFilesService) {}
 
   async list(user: JwtUser) {
-    const canReadReceipts = ['CEO', 'MANAGER'].includes(user.role);
+    const canReadReceipts = canReadSubscriptionReceipts(user.role);
     const subscriptions = await this.prisma.subscription.findMany({
       where: canReadReceipts ? undefined : { addedById: user.sub },
       orderBy: { createdAt: 'desc' },
@@ -43,7 +44,30 @@ export class SubscriptionsService {
       return created;
     });
     const { receiptUrl, ...details } = sub;
-    return ['CEO', 'MANAGER'].includes(user.role) ? sub : details;
+    return canReadSubscriptionReceipts(user.role) ? sub : details;
+  }
+
+  async removeOwn(id: string, addedById: string) {
+    await this.prisma.$transaction(async tx => {
+      const sub = await tx.subscription.findFirst({
+        where: { id, addedById },
+        select: { receiptUrl: true },
+      });
+      if (!sub) throw new NotFoundException('Subscription not found');
+
+      const deleted = await tx.subscription.deleteMany({ where: { id, addedById } });
+      if (!deleted.count) throw new NotFoundException('Subscription not found');
+
+      const legacyFileId = /^\/api\/v1\/files\/private\/([\w-]+)$/.exec(sub.receiptUrl ?? '')?.[1];
+      if (legacyFileId) {
+        // Keep general-library receipts restricted after removing their subscription link.
+        await tx.secureFile.updateMany({
+          where: { id: legacyFileId, scope: 'general' },
+          data: { scope: 'subscription' },
+        });
+      }
+      await tx.secureFile.deleteMany({ where: { scope: 'subscription', parentId: id } });
+    });
   }
 
   async attachReceipt(id: string, user: JwtUser, receipt: Express.Multer.File) {

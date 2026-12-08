@@ -36,8 +36,8 @@ async function main() {
       const { PrismaService } = require('../src/modules/prisma/prisma.service.ts'); await PrismaService.prototype.onModuleInit.call(prisma);
     });
     const roles = {}, users = {}, password = randomBytes(24).toString('hex'), passwordHash = await bcrypt.hash(password, 12);
-    for (const name of ['CEO', 'MANAGER', 'EMPLOYEE', 'OUTREACH_MANAGER']) roles[name] = await prisma.role.create({ data: { name } });
-    for (const [name, role] of Object.entries({ ceo: 'CEO', manager: 'MANAGER', engineer: 'EMPLOYEE', other: 'EMPLOYEE', outreach: 'OUTREACH_MANAGER' })) users[name] = await prisma.user.create({ data: { fullName: name, email: name + '@fixture.invalid', passwordHash, roleId: roles[role].id, responsibilities: name === 'collector' ? JSON.stringify({ cashManaged: true }) : null } });
+    for (const name of ['CEO', 'MANAGER', 'CTO', 'EMPLOYEE', 'OUTREACH_MANAGER']) roles[name] = await prisma.role.create({ data: { name } });
+    for (const [name, role] of Object.entries({ ceo: 'CEO', manager: 'MANAGER', cto: 'CTO', engineer: 'EMPLOYEE', other: 'EMPLOYEE', outreach: 'OUTREACH_MANAGER' })) users[name] = await prisma.user.create({ data: { fullName: name, email: name + '@fixture.invalid', passwordHash, roleId: roles[role].id, responsibilities: name === 'collector' ? JSON.stringify({ cashManaged: true }) : null } });
     const cashPassword = randomBytes(24).toString('hex'), cashHash = await bcrypt.hash(cashPassword, 12);
     const cashUsers = {};
     for (const [name, email] of [['admin', users.manager.email], ['collector', 'collector@fixture.invalid']]) cashUsers[name] = await prisma.cashUser.create({ data: { fullName: 'Personal Cash ' + name, email, terminalId: 'FIXTURE-' + name, passwordHash: cashHash } });
@@ -57,7 +57,7 @@ async function main() {
     const call = async (route, method = 'GET', body, token) => { const response = await fetch(base + '/api/v1' + route, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, data: await response.json() }; };
     const tokens = {};
     await check('full backend starts with isolated, restricted runtime role and all real guards', async () => {
-      for (const name of ['ceo', 'manager', 'engineer', 'other', 'outreach']) { const result = await call('/auth/login', 'POST', { email: users[name].email, password }); assert.equal(result.status, 201, JSON.stringify(result.data)); tokens[name] = result.data.accessToken; }
+      for (const name of Object.keys(users)) { const result = await call('/auth/login', 'POST', { email: users[name].email, password }); assert.equal(result.status, 201, JSON.stringify(result.data)); tokens[name] = result.data.accessToken; }
     });
     await check('public endpoints work while every sensitive module denies anonymous requests', async () => {
       const health = await call('/health'); assert.equal(health.status, 200); assert.deepEqual(health.data, { status: 'ok' });
@@ -200,7 +200,7 @@ async function main() {
         return fetch(base + '/api/v1' + route, { method: 'POST', body, headers: { Authorization: 'Bearer ' + token } });
       };
       const checkReceipt = async (url, bytes, mimeType) => {
-        for (const token of [tokens.ceo, tokens.manager]) {
+        for (const token of [tokens.ceo, tokens.manager, tokens.cto]) {
           const result = await fetch(base + url, { headers: { Authorization: 'Bearer ' + token } });
           assert.equal(result.status, 200);
           assert.equal(result.headers.get('content-type'), mimeType);
@@ -225,7 +225,27 @@ async function main() {
         const employeeList = await call('/subscriptions', 'GET', undefined, tokens.engineer);
         assert.equal(employeeList.data.find(sub => sub.id === id).receiptUrl, undefined);
         const managerList = await call('/subscriptions', 'GET', undefined, tokens.manager);
-        await checkReceipt(managerList.data.find(sub => sub.id === id).receiptUrl, pdf, 'application/pdf');
+        const employeeReceiptUrl = managerList.data.find(sub => sub.id === id).receiptUrl;
+        await checkReceipt(employeeReceiptUrl, pdf, 'application/pdf');
+        const legacyFileId = employeeReceiptUrl.split('/').at(-1);
+        await prisma.secureFile.update({ where: { id: legacyFileId }, data: { scope: 'general' } });
+        await checkReceipt(employeeReceiptUrl, pdf, 'application/pdf');
+        const ctoList = await call('/subscriptions', 'GET', undefined, tokens.cto);
+        assert.equal(ctoList.data.find(sub => sub.id === id).receiptUrl, employeeReceiptUrl);
+        assert.equal((await call('/subscriptions/' + id, 'DELETE', undefined, tokens.cto)).status, 404);
+        assert.equal((await call('/subscriptions/' + id, 'DELETE', undefined, tokens.engineer)).status, 403);
+
+        const ctoCreated = await upload('/subscriptions', tokens.cto, pdf, 'receipt.pdf', details);
+        assert.equal(ctoCreated.status, 201);
+        const ctoSubscription = await ctoCreated.json();
+        await checkReceipt(ctoSubscription.receiptUrl, pdf, 'application/pdf');
+        const deleted = await fetch(base + '/api/v1/subscriptions/' + ctoSubscription.id, {
+          method: 'DELETE', headers: { Authorization: 'Bearer ' + tokens.cto },
+        });
+        assert.equal(deleted.status, 204);
+        assert.equal(await prisma.subscription.count({ where: { id: ctoSubscription.id } }), 0);
+        assert.equal(await prisma.secureFile.count({ where: { parentId: ctoSubscription.id } }), 0);
+        assert.equal((await call(ctoSubscription.receiptUrl.slice('/api/v1'.length), 'GET', undefined, tokens.cto)).status, 404);
 
         const existing = await call('/subscriptions', 'POST', details, tokens.engineer);
         assert.equal(existing.status, 201);

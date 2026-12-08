@@ -6,6 +6,7 @@ import { createConnection } from 'net';
 import { PrismaService } from '../prisma/prisma.service';
 import { attachmentDisposition, previewMimeType } from '../../common/document-content';
 import { Response } from 'express';
+import { canReadSubscriptionReceipts } from '../../common/subscription-access';
 
 import { safeUpload, uploadLimits } from '../../common/upload-validation';
 export { safeUpload, uploadLimits } from '../../common/upload-validation';
@@ -39,19 +40,20 @@ export class SecureFilesService {
     const isLeadership = ['CEO', 'MANAGER'].includes(user.role);
     let allowed = false;
     if (!user.cashLevel && file.scope !== 'cash') {
-      if (file.scope === 'kyc' || file.scope === 'subscription') allowed = isLeadership;
+      if (file.scope === 'subscription') allowed = canReadSubscriptionReceipts(user.role);
+      else if (file.scope === 'kyc') allowed = isLeadership;
       else if (file.scope === 'donation') allowed = isLeadership || user.role === 'OUTREACH_MANAGER';
       else allowed = isLeadership || file.ownerId === user.sub;
     }
-    if (!allowed) throw new NotFoundException('Document unavailable');
     // Older subscription receipts were uploaded through the general document endpoint.
-    if (!isLeadership && file.scope === 'general') {
+    if (!isLeadership && !user.cashLevel && file.scope === 'general' && (allowed || user.role === 'CTO')) {
       const subscription = await this.prisma.subscription.findFirst({
         where: { receiptUrl: '/api/v1/files/private/' + file.id },
         select: { id: true },
       });
-      if (subscription) throw new NotFoundException('Document unavailable');
+      if (subscription) allowed = canReadSubscriptionReceipts(user.role);
     }
+    if (!allowed) throw new NotFoundException('Document unavailable');
     if (createHash('sha256').update(file.data).digest('hex') !== file.sha256) throw new ServiceUnavailableException('Document integrity check failed');
     return file;
   }
