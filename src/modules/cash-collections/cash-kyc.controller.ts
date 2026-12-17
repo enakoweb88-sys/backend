@@ -14,6 +14,7 @@ import { isEmail } from 'class-validator';
 import { ConfigService } from '@nestjs/config';
 import { createClient } from '@supabase/supabase-js';
 import { legacyKycObjectPath } from '../kyc/legacy-kyc-storage';
+import { SecureFilesService } from '../files/secure-files.service';
 
 @Controller('cash-collections/documents')
 @UseGuards(CashAccessGuard)
@@ -24,7 +25,7 @@ export class CashPrivateFilesController {
 
 @Controller('cash-kyc/submissions')
 export class CashKycController {
-  constructor(private readonly prisma: PrismaService, private readonly files: CashFilesService, private readonly privateFiles: import('../files/secure-files.service').SecureFilesService, private readonly config: ConfigService) {}
+  constructor(private readonly prisma: PrismaService, private readonly files: CashFilesService, private readonly privateFiles: SecureFilesService, private readonly config: ConfigService) {}
   @Post() @PublicApi()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseInterceptors(AnyFilesInterceptor({ storage: memoryStorage(), limits: uploadLimits }))
