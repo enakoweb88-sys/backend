@@ -133,7 +133,7 @@ Real database writes followed by independent reads, database concurrency, browse
 
 | Name | Purpose | Target | Mandatory / implemented status |
 |---|---|---|---|
-| CASH_ACCESS_GRANTS | Approved account-ID to operator/administrator mapping | Backend secret/configuration store | Required for any cash access; absent means deny all. Invalid value fails startup |
+| CASH_ACCESS_GRANTS | Approved immutable Cash account-ID to role mapping (`operator`, `administrator`, `ceo`, `coo`, `operations`, `accountant`) | Backend secret/configuration store | Required for any Cash access; absent means deny all. Invalid value fails startup |
 | CASH_JWT_SECRET | Independent cash-session signing credential, at least 32 bytes | Backend secret store only | Required when cash is provisioned; no default; must differ from configured OS signing credentials |
 | JWT_ACCESS_SECRET | Existing independent OS signing key | Backend only | Existing OS configuration; insecure fallback not removed in this batch |
 | JWT_REFRESH_SECRET | Existing OS refresh signing key | Backend only | Existing OS configuration; rotation/default remediation pending |
