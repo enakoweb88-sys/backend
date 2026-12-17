@@ -13,11 +13,13 @@ import { CashAccessPolicy } from './cash-access';
 import { CashAccessGuard } from './cash-access.guard';
 import { CashAuthService } from './cash-auth.service';
 import { CashAuthController } from './cash-auth.controller';
+import { CashOtcController } from './cash-otc.controller';
+import { CashOtcService } from './cash-otc.service';
 
 @Module({
   imports: [PrismaModule, ConfigModule, JwtModule.register({})],
-  controllers: [CashCollectionsController, CashAuthController, CashTransactionsController, CashKycController, CashPrivateFilesController],
-  providers: [CashFilesService, CashTransactionsService, CashMailService, CashCollectionsService, CashAccessPolicy, CashAccessGuard, CashAuthService],
+  controllers: [CashCollectionsController, CashAuthController, CashTransactionsController, CashKycController, CashPrivateFilesController, CashOtcController],
+  providers: [CashFilesService, CashTransactionsService, CashMailService, CashCollectionsService, CashOtcService, CashAccessPolicy, CashAccessGuard, CashAuthService],
   exports: [CashCollectionsService, CashAuthService, CashAccessPolicy, CashAccessGuard],
 })
 export class CashCollectionsModule {}

@@ -52,9 +52,9 @@ export class CashCollectionsService {
     const level = this.access.require(user, 'records.create');
     const collectorId = dto.collectorId || user.sub;
     if (level !== 'administrator' && collectorId !== user.sub) throw new ForbiddenException('Cannot assign another collector');
-    this.access.require({ sub: collectorId }, 'records.create');
     const collector = await this.prisma.cashUser.findFirst({ where: { id: collectorId, status: 'ACTIVE' }, select: { id: true, fullName: true } });
     if (!collector) throw new BadRequestException('Active cash collector required');
+    this.access.require({ sub: collector.id }, 'records.create');
     // The real FK, never descriptive JSON, determines authorization and assignment.
     const raw = metadata(dto.description);
     const description = JSON.stringify({ type: raw.type === 'PAYOUT' ? 'PAYOUT' : 'COLLECTING', notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 2000) : '', assignedCollectorId: collectorId, assignedCollectorName: collector.fullName, targetAmount: money(raw.targetAmount, dto.amountCollected), actualAmountCollected: money(raw.actualAmountCollected, dto.status === 'COMPLETE' ? dto.amountCollected : 0), shortageAmount: money(raw.shortageAmount), extraAmount: money(raw.extraAmount), summaryNote: typeof raw.summaryNote === 'string' ? raw.summaryNote.slice(0, 2000) : '', depositDestination: typeof raw.depositDestination === 'string' ? raw.depositDestination.slice(0, 100) : undefined, receiptName: typeof raw.receiptName === 'string' ? raw.receiptName.slice(0, 200) : undefined });
