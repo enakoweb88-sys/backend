@@ -20,10 +20,14 @@ async function startDevDatabase() {
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
     const secret = () => randomBytes(48).toString('hex');
-    state = { version: 1, port, adminPassword: secret(), runtimePassword: secret(), password: randomBytes(18).toString('base64url'), access: secret(), refresh: secret(), cash: secret(), limiter: secret(), vault: randomBytes(32).toString('hex') };
+    state = { version: 1, port, adminPassword: secret(), runtimePassword: secret(), password: randomBytes(18).toString('base64url'), cashPassword: randomBytes(18).toString('base64url'), access: secret(), refresh: secret(), cash: secret(), limiter: secret(), vault: randomBytes(32).toString('hex') };
     fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), { mode: 0o600, flag: 'wx' });
   }
   if (state.version !== 1 || !Number.isInteger(state.port) || state.port < 1024 || state.port > 65535 || !/^[a-f0-9]{96}$/.test(state.adminPassword) || !/^[a-f0-9]{96}$/.test(state.runtimePassword)) throw new Error('Invalid local database state');
+  if (typeof state.cashPassword !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(state.cashPassword)) {
+    state.cashPassword = randomBytes(18).toString('base64url');
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+  }
   const adminUrl = `postgresql://enako_dev_admin:${state.adminPassword}@127.0.0.1:${state.port}/postgres`;
   const runtimeUrl = `postgresql://enako_runtime:${state.runtimePassword}@127.0.0.1:${state.port}/postgres`;
   const directory = path.join(local, 'postgres');
@@ -39,6 +43,7 @@ async function startDevDatabase() {
       pg.process = undefined;
     } else await pg.stop();
   }
+  let cashGrants = {};
   try {
     const existing = new Client({ connectionString: adminUrl, connectionTimeoutMillis: 1500 });
     try { await existing.connect(); await existing.query('SELECT 1'); }
@@ -85,10 +90,38 @@ async function startDevDatabase() {
       const role = await db.role.findUniqueOrThrow({ where: { name: 'EMPLOYEE' } });
       const department = await db.department.upsert({ where: { name: 'Engineering' }, create: { name: 'Engineering' }, update: {} });
       await db.user.upsert({ where: { id: 'local-developer' }, update: {}, create: { id: 'local-developer', email: 'developer@enako.local', fullName: 'Local Developer', title: 'Software Developer', roleId: role.id, departmentId: department.id, passwordHash: await bcrypt.hash(state.password, 12) } });
+      const cashFixtures = [
+        { id: 'local-cash-admin', level: 'administrator', label: 'Cash Administrator', email: 'cash-admin@enako.local', terminalId: 'LOCAL-ADMIN' },
+        { id: 'local-cash-ceo', level: 'ceo', label: 'Chief Executive Officer', email: 'cash-ceo@enako.local', terminalId: 'LOCAL-CEO' },
+        { id: 'local-cash-coo', level: 'coo', label: 'Chief Operating Officer', email: 'cash-coo@enako.local', terminalId: 'LOCAL-COO' },
+        { id: 'local-cash-operations', level: 'operations', label: 'Operations Officer', email: 'cash-operations@enako.local', terminalId: 'LOCAL-OPERATIONS' },
+        { id: 'local-cash-accountant', level: 'accountant', label: 'Accountant', email: 'cash-accountant@enako.local', terminalId: 'LOCAL-ACCOUNTANT' },
+        { id: 'local-cash-operator', level: 'operator', label: 'Field Cash Collector', email: 'cash-operator@enako.local', terminalId: 'LOCAL-OPERATOR' },
+      ];
+      const cashPasswordHash = await bcrypt.hash(state.cashPassword, 12);
+      for (const fixture of cashFixtures) {
+        const account = await db.cashUser.upsert({
+          where: { email: fixture.email },
+          create: { id: fixture.id, email: fixture.email, fullName: fixture.label, terminalId: fixture.terminalId, branch: 'Local Test Branch', jobLabel: fixture.label, passwordHash: cashPasswordHash },
+          update: { fullName: fixture.label, terminalId: fixture.terminalId, branch: 'Local Test Branch', jobLabel: fixture.label, passwordHash: cashPasswordHash, status: 'ACTIVE' },
+        });
+        cashGrants[account.id] = fixture.level;
+      }
+      const cashLoginFile = path.join(local, 'cash-login.txt');
+      fs.writeFileSync(cashLoginFile, [
+        'ENAKO OTC LOCAL TEST LOGINS',
+        '',
+        'Frontend: http://localhost:3003',
+        'Backend API: http://127.0.0.1:5000/api/v1',
+        'Password for all accounts: ' + state.cashPassword,
+        '',
+        ...cashFixtures.flatMap(account => [account.label + ' (' + account.level + ')', 'Email: ' + account.email, 'Terminal ID: ' + account.terminalId, '']),
+        'Local development database only; these accounts do not exist in production.',
+      ].join('\n') + '\n', { mode: 0o600 });
     } finally { await db.$disconnect(); }
     const loginFile = path.join(local, 'login.txt');
     fs.writeFileSync(loginFile, `ENAKOOS LOCAL TEST LOGIN\n\nURL: http://localhost:3000/login?role=EMPLOYEE\nRole: Staff Member\nEmail: developer@enako.local\nPassword: ${state.password}\n\nThis account belongs only to your local development database.\n`, { mode: 0o600 });
-    return { close, loginFile, env: { DATABASE_URL: runtimeUrl, DIRECT_URL: runtimeUrl, JWT_ACCESS_SECRET: state.access, JWT_REFRESH_SECRET: state.refresh, CASH_JWT_SECRET: state.cash, JWT_ISSUER: 'http://127.0.0.1:5000', JWT_AUDIENCE: 'enako-local-os', RATE_LIMIT_HASH_SECRET: state.limiter, VAULT_ENCRYPTION_KEY: state.vault, VAULT_OWNER_USER_ID: 'local-developer', OS_PERMISSION_GRANTS: JSON.stringify({ 'local-developer': ['self', 'finance.read', 'finance.write', 'analytics.read', 'digital.manage', 'bd.manage', 'hr.manage', 'outreach.manage', 'audit.read'] }), CASH_ACCESS_GRANTS: '{}', CORS_ORIGIN: 'http://localhost:3000,http://127.0.0.1:3000', SENTRY_ENABLED: 'false' } };
+    return { close, loginFile, cashLoginFile: path.join(local, 'cash-login.txt'), env: { DATABASE_URL: runtimeUrl, DIRECT_URL: runtimeUrl, JWT_ACCESS_SECRET: state.access, JWT_REFRESH_SECRET: state.refresh, CASH_JWT_SECRET: state.cash, JWT_ISSUER: 'http://127.0.0.1:5000', JWT_AUDIENCE: 'enako-local-os', RATE_LIMIT_HASH_SECRET: state.limiter, VAULT_ENCRYPTION_KEY: state.vault, VAULT_OWNER_USER_ID: 'local-developer', OS_PERMISSION_GRANTS: JSON.stringify({ 'local-developer': ['self', 'finance.read', 'finance.write', 'analytics.read', 'digital.manage', 'bd.manage', 'hr.manage', 'outreach.manage', 'audit.read'] }), CASH_ACCESS_GRANTS: JSON.stringify(cashGrants), CORS_ORIGIN: 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3003,http://127.0.0.1:3003', SENTRY_ENABLED: 'false' } };
   } catch (error) { await close().catch(() => {}); throw error; }
 }
 module.exports = { startDevDatabase };

@@ -6,7 +6,7 @@ const { startDevDatabase } = require('./dev-database.cjs');
 
 async function main() {
   const database = await startDevDatabase();
-  console.log('Persistent local database ready. Test login details: ' + database.loginFile);
+  console.log('Persistent local database ready. OS test login: ' + database.loginFile + '. Cash test logins: ' + database.cashLoginFile);
   const child = spawn(process.execPath, [require.resolve('@nestjs/cli/bin/nest.js'), 'start', '--watch'], {
     cwd: require('node:path').resolve(__dirname, '..'),
     env: { ...process.env, ...database.env, PORT: '5000', NODE_ENV: 'development', GATEWAY_ACCESS_MODE: 'local-only' },
@@ -29,4 +29,4 @@ async function main() {
   process.on('SIGINT', () => { void finish(0); });
   process.on('SIGTERM', () => { void finish(0); });
 }
-main().catch(error => { console.error('Local development setup failed: ' + String(error.message).replace(/postgres(?:ql)?:\/\/\S+/g, '[REDACTED_URL]')); process.exitCode = 1; });
+main().catch(error => { console.error('Local development setup failed: ' + String(error?.message || error).replace(/postgres(?:ql)?:\/\/\S+/g, '[REDACTED_URL]')); process.exitCode = 1; });

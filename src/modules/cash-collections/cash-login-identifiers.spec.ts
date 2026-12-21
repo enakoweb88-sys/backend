@@ -8,7 +8,7 @@ describe('Cash identifiers behind verified email gateway', () => {
     const tx = { cashSession: { create: jest.fn() }, cashAuditLog: { create: jest.fn() } };
     const prisma = { cashUser: { findMany: async () => [account] }, cashAuditLog: { create: jest.fn() }, $transaction: async (callback: any) => callback(tx) };
     const config = { get: (key: string) => key === 'CASH_JWT_SECRET' ? 'synthetic-cash-secret-32-characters-long' : undefined };
-    const auth = new CashAuthService(prisma as any, config as any, { signAsync: async () => 'synthetic-token' } as any, { grants: () => ({ [account.id]: 'operator' }), require: () => 'operator' } as any);
+    const auth = new CashAuthService(prisma as any, config as any, { signAsync: async () => 'synthetic-token' } as any, { grants: () => ({ [account.id]: 'operator' }), resolve: () => 'operator', require: () => 'operator' } as any, { sendLoginCode: async () => ({ success: true }) } as any);
     return { auth, tx };
   }
   it.each(['collector@example.invalid', '+237699123456', '237 699 123 456', 'TRM-TEST'])('accepts %s when Cloudflare verifies the account email', async identifier => {

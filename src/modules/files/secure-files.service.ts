@@ -32,13 +32,14 @@ export class SecureFilesService {
     return { id: saved.id, url: '/api/v1/files/private/' + saved.id, mimeType: saved.mimeType, fileName: saved.fileName };
   }
   async attach(id: string, parentId: string) { await this.prisma.secureFile.update({ where: { id }, data: { parentId, expiresAt: null } }); }
-  async read(id: string, user: { sub: string; role: string; cashLevel?: string }, binding?: { scope: 'kyc'; parentId: string }) {
+  async read(id: string, user: { sub: string; role: string; cashLevel?: string }, binding?: { scope: 'kyc'; parentId: string }, allowCashKyc = false) {
     const file = await this.prisma.secureFile.findUnique({
       where: { id, ...(binding ?? { NOT: { scope: 'kyc' } }) },
     });
     if (!file || !readableDocumentScanStatus(file.scanStatus, this.config) || (file.expiresAt && file.expiresAt <= new Date())) throw new NotFoundException('Document unavailable');
     const isLeadership = ['CEO', 'MANAGER'].includes(user.role);
     let allowed = false;
+    if (user.cashLevel && allowCashKyc && file.scope === 'kyc') allowed = ['administrator', 'ceo'].includes(user.cashLevel);
     if (!user.cashLevel && file.scope !== 'cash') {
       if (file.scope === 'subscription') allowed = canReadSubscriptionReceipts(user.role);
       else if (file.scope === 'kyc') allowed = isLeadership;
