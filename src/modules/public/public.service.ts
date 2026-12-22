@@ -6,6 +6,12 @@ import { OutreachEventStatus } from '@prisma/client';
 export class PublicService {
   constructor(private prisma: PrismaService) {}
 
+  recoveryDevice(id: string) {
+    return this.prisma.companyDevice.findUnique({
+      where: { id }, select: { number: true, kind: true },
+    });
+  }
+
   async getImpactData() {
     const stats = await this.prisma.publicImpactStat.findMany({ orderBy: { order: 'asc' } });
     const milestones = await this.prisma.publicMilestone.findMany({ orderBy: { order: 'asc' } });

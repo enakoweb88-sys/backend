@@ -59,6 +59,42 @@ async function main() {
     await check('full backend starts with isolated, restricted runtime role and all real guards', async () => {
       for (const name of Object.keys(users)) { const result = await call('/auth/login', 'POST', { email: users[name].email, password }); assert.equal(result.status, 201, JSON.stringify(result.data)); tokens[name] = result.data.accessToken; }
     });
+    await check('CTO device labels retain their identity through custody changes', async () => {
+      const device = { kind: 'Laptop', model: 'Test', serial: ' sn-101 ', location: 'Store' };
+      assert.equal((await call('/devices')).status, 401);
+      for (const token of [tokens.ceo, tokens.manager, tokens.engineer]) {
+        assert.equal((await call('/devices', 'POST', device, token)).status, 403);
+      }
+      const saved = await call('/devices', 'POST', device, tokens.cto);
+      assert.equal(saved.status, 201, JSON.stringify(saved.data));
+      assert.equal(saved.data.serial, 'SN-101');
+      assert.equal((await call('/devices', 'POST', { ...device, serial: 'SN-101' }, tokens.cto)).status, 409);
+      const path = '/devices/' + saved.data.id;
+      const recovery = await fetch(base + '/api/v1/public' + path);
+      assert.equal(recovery.status, 200);
+      assert.match(recovery.headers.get('content-type'), /text\/html/);
+      const html = await recovery.text();
+      assert.ok(html.includes('https://enakoos.com/app' + path));
+      assert.ok(html.includes('ENK-DEV-000001') && html.includes('Laptop'));
+      assert.ok(html.includes('tel:+237670671249') && html.includes('mailto:support@enako.cm'));
+      assert.doesNotMatch(html, /SN-101|Store|Registered at|fixture.invalid/);
+      assert.equal((await call('/devices', 'GET', undefined, tokens.ceo)).data.devices.length, 1);
+      const assign = { revision: 1, status: 'Assigned', holderId: users.engineer.id, location: 'Office', note: 'Issued' };
+      assert.equal((await call(path, 'PATCH', assign, tokens.cto)).status, 200);
+      assert.equal((await call(path, 'PATCH', assign, tokens.ceo)).status, 403);
+      const executive = await call(path, 'GET', undefined, tokens.ceo);
+      assert.equal(executive.data.holder.id, users.engineer.id);
+      assert.equal(executive.data.events.length, 2);
+      assert.equal(await (await fetch(base + '/api/v1/public' + path)).text(), html);
+      assert.equal((await call(path, 'PATCH', assign, tokens.cto)).status, 409);
+      assert.equal((await call(path, 'GET', undefined, tokens.engineer)).status, 403);
+      const returned = await call(path, 'PATCH', { ...assign, status: 'Available', revision: 2, note: 'Returned' }, tokens.cto);
+      assert.equal(returned.data.holderId, null);
+      const profile = await call(path, 'GET', undefined, tokens.cto);
+      assert.equal(profile.data.events.length, 3);
+      assert.equal(profile.data.number, saved.data.number);
+      assert.equal((await call('/devices', 'GET', undefined, tokens.cto)).data.devices.length, 1);
+    });
     await check('public endpoints work while every sensitive module denies anonymous requests', async () => {
       const health = await call('/health'); assert.equal(health.status, 200); assert.deepEqual(health.data, { status: 'ok' });
       assert.equal((await call('/public/impact')).status, 200);

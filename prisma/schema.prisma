@@ -33,6 +33,8 @@ model Department {
 }
 
 model User {
+  devices CompanyDevice[]
+  deviceActions DeviceEvent[]
   engineeringRecords EngineeringRecord[]
   workspaceDocuments WorkspaceDocument[]
   workspaceDocumentShares WorkspaceDocumentShare[]
@@ -102,6 +104,33 @@ model User {
 
   supportTickets SupportTicket[]
 
+}
+
+model CompanyDevice {
+  id       String @id @default(uuid()) @db.Uuid
+  number   Int @unique @default(autoincrement())
+  kind     String
+  model    String
+  serial   String @unique
+  location String
+  status   String @default("Available")
+  holderId String?
+  holder   User? @relation(fields: [holderId], references: [id], onDelete: Restrict)
+  revision Int @default(1)
+  events   DeviceEvent[]
+  @@map("company_devices")
+}
+
+model DeviceEvent {
+  id        Int @id @default(autoincrement())
+  deviceId  String @db.Uuid
+  device    CompanyDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  actorId   String
+  actor     User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  summary   String
+  createdAt DateTime @default(now())
+  @@index([deviceId, id])
+  @@map("device_events")
 }
 
 model EngineeringRecord {
