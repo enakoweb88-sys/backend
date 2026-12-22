@@ -35,6 +35,17 @@ export class CashAuthService {
     return createHmac('sha256', this.secret()).update(`cash-login-otp:${userId}:${code}`).digest('hex');
   }
 
+  async loginHint(gatewayEmail?: string) {
+    const email = gatewayEmail?.trim().toLowerCase();
+    if (!email) return {};
+    const grants = this.policy.grants();
+    const accounts = await this.prisma.cashUser.findMany({
+      where: { id: { in: Object.keys(grants) }, status: 'ACTIVE', email: { equals: email, mode: 'insensitive' } },
+      select: { id: true }, take: 2,
+    });
+    return accounts.length === 1 ? { email, cashLevel: grants[accounts[0].id] } : {};
+  }
+
   async requestLoginCode(email: string, gatewayEmail?: string) {
     if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return { success: true };
     const normalized = email.trim().toLowerCase();

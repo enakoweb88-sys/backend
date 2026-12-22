@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Header, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { CurrentUser } from '../../common/current-user.decorator';
@@ -19,6 +19,10 @@ export class CashPasswordResetDto extends CashOtpVerifyDto { @IsString() @MinLen
 @UseInterceptors(CashResponseInterceptor)
 export class CashAuthController {
   constructor(private readonly auth: CashAuthService) {}
+
+  @Get('login-hint')
+  @Header('Cache-Control', 'private, no-store')
+  loginHint(@Req() request: any) { return this.auth.loginHint(request.gatewayIdentity?.email); }
 
   @Post('login')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
