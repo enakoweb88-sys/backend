@@ -9,6 +9,7 @@ import { Roles } from '../../common/roles.decorator';
 import { RolesGuard } from '../../common/roles.guard';
 import { isCashOnlyAccount } from '../../common/application-boundary';
 import { PrismaService } from '../prisma/prisma.service';
+import { assetFields, categoryFor, equipmentTypes } from './equipment-types';
 
 const slots = ['photo', 'receipt', 'handover'];
 type Uploads = Record<string, Express.Multer.File[]>;
@@ -51,7 +52,7 @@ export class DevicesController {
       select: { id: true, fileName: true, scope: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
-    return { ...device, attachments };
+    return { ...device, attachments, category: categoryFor(device.kind) };
   }
 
   private async write(fn: (tx: Prisma.TransactionClient) => Promise<string>, uploads: Uploads | undefined, actor: JwtUser) {
@@ -77,14 +78,14 @@ export class DevicesController {
   @Roles('CEO', 'CTO')
   async list(@CurrentUser() actor: JwtUser) {
     const devices = await this.db.companyDevice.findMany({ select: { id: true, number: true, kind: true, brand: true, model: true, serial: true, location: true, status: true, holder: person }, orderBy: { number: 'desc' } });
-    if (actor.role !== 'CTO') return { devices, staff: [] };
+    if (actor.role !== 'CTO') return { devices, staff: [], equipmentTypes };
     const users = await this.db.user.findMany({
       where: { status: 'ACTIVE' }, orderBy: { fullName: 'asc' },
       select: { id: true, fullName: true, email: true, responsibilities: true },
     });
     const staff = users.filter(u => !isCashOnlyAccount(u.responsibilities))
       .map(({ id, fullName, email }) => ({ id, fullName, email }));
-    return { devices, staff };
+    return { devices, staff, equipmentTypes };
   }
 
   @Get(':id')
@@ -105,7 +106,7 @@ export class DevicesController {
       const custody = holder ? ' · Assigned to ' + holder.fullName + ' (' + holder.id + ')' : '';
       const device = await tx.companyDevice.create({
         data: {
-          ...data, kind: dto.kind.trim(), model: dto.model.trim(), serial: dto.serial.trim().toUpperCase(),
+          ...data, ...assetFields(dto.kind, dto.serial, dto.specifications), model: dto.model.trim(),
           holderId: holder?.id, status: holder ? 'Assigned' : 'Available',
           events: { create: { actorId: actor.sub, summary: 'Registered at ' + data.location + custody } },
         }, select: { id: true },
@@ -136,7 +137,8 @@ export class DevicesController {
       }
       if (!holder) data.assignedOn = data.returnDue = null;
       const changes = {
-        ...data, kind: dto.kind?.trim(), model: dto.model?.trim(), serial: dto.serial?.trim().toUpperCase(),
+        ...data, model: dto.model?.trim(),
+        ...assetFields(dto.kind ?? current.kind, dto.serial === undefined ? current.serial : dto.serial, dto.specifications, current.kind),
         status, holderId: holder?.id ?? null,
       };
       const changed = Object.entries(changes).filter(([key, value]) =>

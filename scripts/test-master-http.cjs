@@ -464,6 +464,42 @@ async function main() {
         assert.equal(view.data.observations, 'PrivateNotes');
       } finally { process.env.FILE_SCANNER_MODE = 'required'; }
     });
+    await check('facilities assets retain type-specific answers and unique tags without invented serials', async () => {
+      const catalog = (await call('/devices', 'GET', undefined, tokens.cto)).data.equipmentTypes;
+      const tags = new Set();
+      const register = (kind, fields, serial = '') => call('/devices', 'POST', {
+        kind, serial, location: 'Room 1', model: 'Equipment', specifications: JSON.stringify(fields),
+      }, tokens.cto);
+      for (const [kind, fields] of [
+        ['Table', { length: '160', stable: 'Yes' }], ['Voltage stabilizer', { rating: '1000', overload: 'No' }],
+        ['Fridge', { litres: '250', cooling: 'Yes' }], ['Generator', { fuel: 'Diesel', hours: '12.5' }],
+        ['Fire extinguisher', { agent: 'Foam', expiry: '2028-05-15' }],
+        ['AC', { capacity: '12000', filter: '2026-12-01' }], ['Fan', { speeds: '3', guard: 'Yes' }],
+      ]) {
+        const saved = await register(kind, fields);
+        assert.equal(saved.status, 201, JSON.stringify(saved.data));
+        assert.equal(saved.data.serial, null);
+        tags.add(saved.data.number);
+        const path = '/devices/' + saved.data.id;
+        const view = (await call(path, 'GET', undefined, tokens.ceo)).data;
+        assert.deepEqual(view.specifications, fields);
+        assert.ok(catalog.some(c => c.name === view.kind));
+        const publicPage = await (await fetch(base + '/api/v1/public' + path)).text();
+        assert.ok(publicPage.includes(view.kind));
+        assert.doesNotMatch(publicPage, /Room 1|Diesel|2028-05-15|12000/);
+        if (kind === 'Table') {
+          const patch = { revision: 1, location: 'Room 2', status: 'Available', note: 'Moved' };
+          assert.deepEqual((await call(path, 'PATCH', patch, tokens.cto)).data.specifications, fields);
+          const changed = await call(path, 'PATCH', { ...patch, revision: 2, kind: 'Fan', specifications: '{"speeds":"4"}' }, tokens.cto);
+          assert.deepEqual(changed.data.specifications, { speeds: '4' });
+        }
+      }
+      assert.equal(tags.size, 7);
+      assert.equal((await register('Laptop', {})).status, 400);
+      assert.equal((await register('Fan', { fuel: 'Diesel' })).status, 400);
+      assert.equal((await register('Generator', { hours: '-5' })).status, 400);
+      assert.equal((await register('Fire extinguisher', { expiry: '2026-02-30' })).status, 400);
+    });
     console.log('Full HTTP integration: ' + passed + ' passed');
   } finally {
     if (app) await app.close(); await prisma.$disconnect(); await admin.end(); process.chdir(cwd);

@@ -7,6 +7,8 @@ function OptionalField() {
 }
 
 class Equipment {
+  @IsOptional() @IsString() @MaxLength(8000) specifications?: string;
+  @OptionalField() @IsOptional() @IsString() @Length(1, 100) serial?: string | null;
   @IsString() @Length(1, 120) @Matches(/\S/) location!: string;
   @OptionalField() @IsOptional() @IsString() @Length(1, 100) holderId?: string;
   @OptionalField() @IsOptional() @IsString() @MaxLength(120) brand?: string | null;
@@ -41,14 +43,12 @@ class Equipment {
 export class RegisterDevice extends Equipment {
   @IsString() @Length(1, 60) @Matches(/\S/) kind!: string;
   @IsString() @Length(1, 120) @Matches(/\S/) model!: string;
-  @IsString() @Length(1, 100) @Matches(/\S/) serial!: string;
 }
 export class DeviceChange extends Equipment {
   @Type(() => Number) @IsInt() @Min(1) revision!: number;
   @IsIn(['Available', 'Assigned', 'Maintenance', 'Lost', 'Stolen', 'Retired']) status!: string;
   @IsOptional() @IsString() @Length(1, 60) @Matches(/\S/) kind?: string;
   @IsOptional() @IsString() @Length(1, 120) @Matches(/\S/) model?: string;
-  @IsOptional() @IsString() @Length(1, 100) @Matches(/\S/) serial?: string;
   @IsString() @Length(1, 300) @Matches(/\S/) note!: string;
 }
 

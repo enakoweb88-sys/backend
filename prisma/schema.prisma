@@ -140,7 +140,8 @@ model CompanyDevice {
   number   Int @unique @default(autoincrement())
   kind     String
   model    String
-  serial   String @unique
+  serial   String? @unique
+  specifications Json @default("{}")
   location String
   status   String @default("Available")
   holderId String?
