@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Headers, Module, Param, Post, Put, Query
 import { CurrentUser, JwtUser } from '../../common/current-user.decorator';
 import { JwtAuthGuard } from '../../common/jwt-auth.guard';
 import { VaultService } from './vault.service';
+import { SecretsController } from './secrets.controller';
 import { VaultCodeDto, VaultConfigDto, VaultPlatformDto } from './vault.dto';
 
 @Controller('vault')
@@ -17,5 +18,5 @@ class VaultController {
   @Get('platforms/:id/config') read(@CurrentUser() user: JwtUser, @Headers('x-vault-token') token: string, @Param('id') id: string, @Query('environment') environment: string) { return this.vault.read(user, token, id, environment); }
   @Put('platforms/:id/config') save(@CurrentUser() user: JwtUser, @Headers('x-vault-token') token: string, @Param('id') id: string, @Body() dto: VaultConfigDto) { return this.vault.save(user, token, id, dto); }
 }
-@Module({ controllers: [VaultController], providers: [VaultService] })
+@Module({ controllers: [VaultController, SecretsController], providers: [VaultService] })
 export class VaultModule {}

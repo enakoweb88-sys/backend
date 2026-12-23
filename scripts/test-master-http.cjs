@@ -45,10 +45,15 @@ async function main() {
     for (const key of Object.keys(process.env)) if (/SMTP|RESEND|SUPABASE|MTN_|PIX|CASH_|JWT_|CF_ACCESS|OS_PERMISSION|ENAKO_API|ENAKO_AI/.test(key)) delete process.env[key];
     Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: runtimeUrl.href, DIRECT_URL: runtimeUrl.href, JWT_ACCESS_SECRET: randomBytes(48).toString('hex'), JWT_REFRESH_SECRET: randomBytes(48).toString('hex'), JWT_ISSUER: 'fixture', JWT_AUDIENCE: 'fixture-os', CASH_JWT_SECRET: randomBytes(48).toString('hex'), CASH_ACCESS_GRANTS: JSON.stringify({ [cashUsers.collector.id]: 'operator', [cashUsers.admin.id]: 'administrator' }), RATE_LIMIT_HASH_SECRET: randomBytes(48).toString('hex'), GATEWAY_ACCESS_MODE: 'local-only', CORS_ORIGIN: 'http://127.0.0.1:3000' });
     process.env.FILE_SCANNER_MODE = 'required';
+    process.env.CTO_SECRETS_ENCRYPTION_KEY = randomBytes(32).toString('hex');
     delete process.env.FILE_SCANNER_EMBEDDED;
     process.chdir(isolated);
     const { AppModule } = require('../src/app.module.ts'), { PrismaService } = require('../src/modules/prisma/prisma.service.ts'), { MailService } = require('../src/modules/mail/mail.service.ts');
-    const mail = new Proxy({}, { get: (_target, name) => name === 'then' ? undefined : async () => ({ success: true, messageId: 'mock-fixture' }) });
+    let verification;
+    const mail = new Proxy({}, { get: (_target, name) => name === 'then' ? undefined : async options => {
+      if (options?.subject === 'ENAKO OS Secrets verification') verification = options;
+      return { success: true, messageId: 'mock-fixture' };
+    } });
     const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(PrismaService).useValue(prisma).overrideProvider(MailService).useValue(mail).compile();
     // Surface fixture-only initialization failures without a production error response.
     await module.get(require('../src/modules/auth/auth.service.ts').AuthService).login({ email: users.ceo.email, password });
@@ -58,6 +63,48 @@ async function main() {
     const tokens = {};
     await check('full backend starts with isolated, restricted runtime role and all real guards', async () => {
       for (const name of Object.keys(users)) { const result = await call('/auth/login', 'POST', { email: users[name].email, password }); assert.equal(result.status, 201, JSON.stringify(result.data)); tokens[name] = result.data.accessToken; }
+    });
+    await check('Secrets require CTO account email verification and isolate encrypted group data', async () => {
+      for (const role of ['ceo', 'engineer', 'manager', 'outreach']) {
+        assert.equal((await call('/secrets/request-code', 'POST', {}, tokens[role])).status, 403);
+      }
+      assert.equal((await call('/secrets/groups', 'GET', undefined, tokens.cto)).status, 403);
+      const request = () => call('/secrets/request-code', 'POST', {}, tokens.cto);
+      const verify = code => call('/secrets/verify', 'POST', { code }, tokens.cto);
+      assert.equal((await request()).status, 201);
+      assert.equal(verification.to, users.cto.email);
+      assert.equal(verification.exactRecipient, true);
+      assert.equal((await request()).status, 429);
+      const where = { userId: users.cto.id };
+      await prisma.secretAccess.update({ where, data: { expiresAt: new Date(0), requestedAt: new Date(0) } });
+      assert.equal((await verify(verification.text.match(/\d{6}/)[0])).status, 403);
+      assert.equal((await request()).status, 201);
+      const code = verification.text.match(/\d{6}/)[0];
+      assert.equal((await verify('000000')).status, 403);
+      const unlocked = await verify(code);
+      assert.equal(unlocked.status, 201);
+      assert.equal((await verify(code)).status, 403);
+      const access = async (path, method = 'GET', data, jwt = tokens.cto) => fetch(base + '/api/v1/secrets/groups' + path, {
+        method, headers: { Authorization: 'Bearer ' + jwt, 'x-vault-token': unlocked.data.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const created = await access('', 'POST', { name: 'Production' });
+      assert.equal(created.status, 201);
+      const { id } = await created.json();
+      const path = '/' + id;
+      const entries = [{ key: 'DB_URL', type: 'Database URL', value: 'fixture-secret', explanation: 'Primary database', instructions: 'Set in Render' }];
+      const payload = { entries, version: 1 };
+      assert.equal((await access(path, 'PUT', payload)).status, 200);
+      assert.equal((await access(path, 'PUT', payload)).status, 409);
+      const stored = await prisma.secretGroup.findUniqueOrThrow({ where: { id } });
+      assert.doesNotMatch(stored.ciphertext, /fixture-secret|Primary database|DB_URL/);
+      assert.equal((await access(path, 'GET', undefined, tokens.ceo)).status, 403);
+      assert.equal((await call('/vault/platforms', 'GET', undefined, tokens.cto)).status >= 400, true);
+      const opened = await access(path);
+      assert.match(opened.headers.get('cache-control'), /no-store/);
+      assert.deepEqual((await opened.json()).entries, entries);
+      await call('/secrets/lock', 'POST', {}, tokens.cto);
+      assert.equal((await access(path)).status, 403);
     });
     await check('CTO device labels retain their identity through custody changes', async () => {
       const device = { kind: 'Laptop', model: 'Test', serial: ' sn-101 ', location: 'Store' };
