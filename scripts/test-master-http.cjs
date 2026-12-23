@@ -16,7 +16,23 @@ async function main() {
   const admin = new Client({ connectionString: fixture.url }); await admin.connect();
   await admin.query('CREATE ROLE enako_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD ' + "'" + runtimePassword + "'");
   await admin.query('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC');
-  for (const directory of fs.readdirSync(path.join(root, 'prisma/migrations')).sort()) { const file = path.join(root, 'prisma/migrations', directory, 'migration.sql'); if (fs.existsSync(file)) await admin.query(fs.readFileSync(file, 'utf8')); }
+  for (const directory of fs.readdirSync(path.join(root, 'prisma/migrations')).sort()) {
+    const file = path.join(root, 'prisma/migrations', directory, 'migration.sql');
+    if (!fs.existsSync(file)) continue;
+    const sql = fs.readFileSync(file, 'utf8');
+    if (directory === '20261223000200_device_details') {
+      await check('existing asset retains its number, serial and revision through the details migration', async () => {
+        await admin.query('BEGIN');
+        try {
+          await admin.query("INSERT INTO company_devices(id,number,kind,model,serial,location,revision) VALUES(gen_random_uuid(),52,'Desktop','Legacy','OLD52','Office',4)");
+          await admin.query(sql);
+          const row = (await admin.query('SELECT number, serial, revision, brand FROM company_devices')).rows[0];
+          assert.deepEqual(row, { number: 52, serial: 'OLD52', revision: 4, brand: null });
+        } finally { await admin.query('ROLLBACK'); }
+      });
+    }
+    await admin.query(sql);
+  }
   const prisma = new PrismaClient({ datasources: { db: { url: runtimeUrl.href } } });
   const cwd = process.cwd(), isolated = fs.mkdtempSync(path.join(root, '.test-runtime/app-'));
   let app;
@@ -389,6 +405,64 @@ async function main() {
       for (let i = 0; i < 5; i++) assert.equal((await call('/auth/login', 'POST', { email: 'absent@fixture.invalid', password })).status, 401);
       const blocked = await fetch(base + '/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '192.0.2.22' }, body: JSON.stringify({ email: 'absent@fixture.invalid', password }) }); assert.equal(blocked.status, 429);
       assert.equal((await call('/auth/login', 'POST', { email: users.other.email, password })).status, 201);
+    });
+    await check('device registration, assignments, private attachments, updates and QR privacy', async () => {
+      const fields = {
+        kind: 'Phone', model: 'Fixture', serial: 'TEST-MOBILE', location: 'Office', brand: 'PrivateBrand',
+        colour: 'Blue', condition: 'New', processor: 'CPU', ram: '8 GB', storage: '64 GB', os: 'Android', osVersion: '15',
+        hostname: 'internal', macAddress: '02:00:00:00:00:01', ipAddress: '192.0.2.42', imei: '123456789012345',
+        purchaseDate: '2026-01-01', priceFcfa: '250000', supplier: 'PrivateSupplier', warrantyExpiry: '2027-01-01',
+        department: 'Engineering', holderId: users.engineer.id, assignedOn: '2026-01-02', returnDue: '2026-10-01',
+        antivirus: 'Yes', encryption: 'Enabled', firewall: 'Enabled', inspectedOn: '2026-01-02',
+        nextInspection: '2026-02-02', observations: 'PrivateNotes', ports: '', printTechnology: '',
+      };
+      const pdf = Buffer.from('%PDF-1.7\nfixture document');
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jApUAAAAASUVORK5CYII=', 'base64');
+      const send = (data, path = '', photo = png) => {
+        const body = new FormData();
+        for (const [key,value] of Object.entries(data)) body.set(key,value);
+        if (!path) {
+          body.set('photo', new Blob([photo]), 'photo.png');
+          for (const key of ['receipt','handover']) body.set(key, new Blob([pdf]), key + '.pdf');
+        }
+        return fetch(base + '/api/v1/devices' + path, { method: path ? 'PATCH' : 'POST', body, headers: { Authorization: 'Bearer ' + tokens.cto } });
+      };
+      process.env.FILE_SCANNER_MODE = 'disabled';
+      try {
+        assert.equal((await send({ ...fields, priceFcfa: '-1' })).status, 400);
+        assert.equal((await send({ ...fields, returnDue: '2025-01-01' })).status, 400);
+        assert.equal((await send(fields, '', Buffer.from('invalid'))).status, 400);
+        assert.equal(await prisma.companyDevice.count({ where: { serial: fields.serial } }), 0);
+        const response = await send(fields);
+        const saved = await response.json();
+        assert.equal(response.status, 201, JSON.stringify(saved));
+        assert.equal(saved.status, 'Assigned');
+        assert.equal(saved.attachments.length, 3);
+        for (const [name, value] of Object.entries(fields)) {
+          assert.equal(String(saved[name] ?? '').split('T00:00:00.000Z')[0], value, name);
+        }
+        for (const file of saved.attachments) {
+          const url = base + '/api/v1/files/private/' + file.id;
+          for (const role of ['ceo','cto','manager','engineer']) {
+            const read = await fetch(url, { headers: { Authorization: 'Bearer ' + tokens[role] } });
+            if (['cto','ceo'].includes(role)) assert.deepEqual(Buffer.from(await read.arrayBuffer()), file.scope === 'device:photo' ? png : pdf);
+            else assert.equal(read.status, 404);
+          }
+        }
+        const html = await (await fetch(base + '/api/v1/public/devices/' + saved.id)).text();
+        assert.match(html, /Phone/);
+        assert.doesNotMatch(html, /Private|192\.0|123456789012345|TEST-MOBILE|handover|250000/);
+        const edit = await send({ ...fields, revision: '1', status: 'Available', holderId: '', colour: 'Black', note: 'Return' }, '/' + saved.id);
+        const updated = await edit.json();
+        assert.equal(edit.status, 200, JSON.stringify(updated));
+        assert.equal(updated.colour, 'Black');
+        assert.equal(updated.assignedOn, null);
+        assert.equal(updated.returnDue, null);
+        assert.equal(updated.number, saved.number);
+        assert.equal(updated.attachments.length, 3);
+        const view = await call('/devices/' + saved.id, 'GET', undefined, tokens.ceo);
+        assert.equal(view.data.observations, 'PrivateNotes');
+      } finally { process.env.FILE_SCANNER_MODE = 'required'; }
     });
     console.log('Full HTTP integration: ' + passed + ' passed');
   } finally {

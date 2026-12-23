@@ -109,6 +109,33 @@ model User {
 }
 
 model CompanyDevice {
+  brand String?
+  colour String?
+  condition String?
+  processor String?
+  ram String?
+  storage String?
+  os String?
+  osVersion String?
+  hostname String?
+  macAddress String?
+  ipAddress String?
+  imei String?
+  printTechnology String?
+  ports String?
+  department String?
+  purchaseDate DateTime? @db.Date
+  priceFcfa Decimal? @db.Decimal(15, 0)
+  supplier String?
+  warrantyExpiry DateTime? @db.Date
+  assignedOn DateTime? @db.Date
+  returnDue DateTime? @db.Date
+  antivirus String?
+  encryption String?
+  firewall String?
+  inspectedOn DateTime? @db.Date
+  nextInspection DateTime? @db.Date
+  observations String?
   id       String @id @default(uuid()) @db.Uuid
   number   Int @unique @default(autoincrement())
   kind     String
