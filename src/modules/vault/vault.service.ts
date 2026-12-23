@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { JwtUser } from '../../common/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
-import { escapeEmailText } from '../mail/notification-email';
+import { vaultCodeEmail } from '../mail/vault-code-email';
 import { decryptVault, encryptVault, vaultDigest } from './vault.crypto';
 import { VaultConfigDto } from './vault.dto';
 
@@ -47,7 +47,8 @@ export class VaultService {
       await tx.$executeRaw`INSERT INTO vault_access ("sessionId", "userId", "codeHash", "requestedAt", "expiresAt") VALUES (${user.sid!}, ${user.sub}, ${hash}, NOW(), NOW() + INTERVAL '5 minutes') ON CONFLICT ("sessionId") DO UPDATE SET "codeHash" = EXCLUDED."codeHash", attempts = 0, "requestedAt" = NOW(), "expiresAt" = EXCLUDED."expiresAt", "tokenHash" = NULL, "unlockedUntil" = NULL`;
       await this.audit(tx, user, 'VAULT_CODE_REQUESTED');
     });
-    const sent = await this.mail.sendEmail({ to: email, exactRecipient: true, senderType: 'NOREPLY', subject: 'ENAKOOS Passwords and Keys verification', html: `<p>${escapeEmailText(user.email)} requested access to Passwords and Keys.</p><p>Your single-use code is <strong>${code}</strong>.</p><p>It expires in five minutes. Only share it if you approve this access request.</p>`, text: `Your ENAKOOS Passwords and Keys code is ${code}. Requested by ${user.email}. Expires in five minutes. Only share it if you approve this access request.`, actorId: user.sub });
+    const sent = await this.mail.sendEmail({ to: email, exactRecipient: true, senderType: 'NOREPLY',
+      ...vaultCodeEmail('Passwords and Keys', code, user.email), actorId: user.sub });
     if (!sent.success) {
       await this.db.$executeRaw`UPDATE vault_access SET "codeHash" = NULL WHERE "sessionId" = ${user.sid!} AND "codeHash" = ${vaultDigest(key, `${user.sid}:${code}`)}`;
       throw new ServiceUnavailableException('The verification email could not be sent. Please retry in one minute.');

@@ -1,3 +1,4 @@
+import { vaultCodeEmail } from '../mail/vault-code-email';
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, HttpException, NotFoundException, Param, ParseUUIDPipe, Post, Put, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -63,9 +64,8 @@ export class SecretsController {
       await tx.secretAccess.upsert({ where: { userId }, create: { userId, ...data }, update: data });
       await this.audit(tx, user, 'SECRETS_CODE_REQUESTED');
     });
-    const text = 'Your ENAKO OS Secrets code is ' + code + '. It expires in five minutes. Never share it. If you did not request it, contact security.';
     const sent = await this.mail.sendEmail({ to: user.email, exactRecipient: true, senderType: 'NOREPLY',
-      subject: 'ENAKO OS Secrets verification', text, html: '<h2>Unlock Secrets</h2><p>' + text + '</p>', actorId: userId })
+      ...vaultCodeEmail('Secrets', code, user.email), actorId: userId })
       .catch(() => ({ success: false }));
     if (!sent.success) {
       await this.db.secretAccess.updateMany({ where: { userId, codeHash }, data: { codeHash: null } });
